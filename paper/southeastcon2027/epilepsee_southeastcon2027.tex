@@ -3,6 +3,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{amsmath,amssymb}
 \usepackage{booktabs}
+\usepackage{graphicx}
 \usepackage{xurl}
 \usepackage[hidelinks]{hyperref}
 \setlength{\textfloatsep}{4pt plus 1pt minus 1pt}
@@ -17,7 +18,7 @@
 \maketitle
 
 \begin{abstract}
-Seizure anticipation requires estimating how much warning time remains, not merely whether onset has occurred. This extended abstract presents countdown regression for wearable seizure anticipation: each analysis window is labeled by its continuous time to the next annotated seizure. A temporal convolutional network (TCN) is trained with coherent alert and countdown heads, distributed-safe class balancing, onset-proximity loss weighting, and validation-only alert-threshold calibration. In a retrospective six-epoch feasibility run on windows derived from the open SeizeIT2 dataset, validation-calibrated testing gave sensitivity 0.444, specificity 0.743, precision 0.046, F1 0.084, and countdown mean absolute error (MAE) 2.641 minutes. These measured results demonstrate end-to-end feasibility while also showing that alert separability remains far below clinical utility under severe preictal-class imbalance. The work provides a reproducible baseline that makes the countdown--alert tradeoff explicit rather than reporting optimistic target performance.
+Seizure anticipation requires estimating how much warning time remains, not merely whether onset has occurred. This extended abstract presents countdown regression for wearable seizure anticipation: each analysis window is labeled by its continuous time to the next annotated seizure. A temporal convolutional network is trained with coherent alert and countdown heads, distributed-safe class balancing, onset-proximity loss weighting, and validation-only threshold calibration. In a retrospective six-epoch SeizeIT2 feasibility run, testing gave sensitivity 0.444, specificity 0.743, precision 0.046, F1 0.084, and countdown mean absolute error 2.641 minutes. These measured results demonstrate end-to-end feasibility while showing that alert separability remains far below clinical utility.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -25,9 +26,9 @@ epilepsy, seizure prediction, wearable physiological sensing, temporal convoluti
 \end{IEEEkeywords}
 
 \section{Introduction}
-Unpredictable seizures contribute to injury risk, anxiety, and loss of independence. Preictal physiological changes have been studied for decades, but clinically useful prediction remains difficult because events are rare, patient-specific, and embedded in long periods of normal activity \cite{mormann2007,kuhlmann2018}. Most machine-learning systems use binary preictal/interictal classification or detect seizures after onset. A binary alert does not directly state whether the warning horizon is eight minutes or thirty seconds.
+Unpredictable seizures contribute to injury risk, anxiety, and loss of independence. Preictal physiological changes have been studied for decades, but clinically useful prediction remains difficult because events are rare, patient-specific, and embedded in long periods of normal activity \cite{mormann2007,kuhlmann2018}. Most machine-learning systems use binary preictal/interictal classification or detect seizures after onset, but a binary alert does not state whether the warning horizon is eight minutes or thirty seconds.
 
-We therefore investigate \emph{countdown regression}. For a window ending \(t\) minutes before the next annotated seizure, the target is continuous time-to-onset \(t\in[0,10]\) minutes. This preserves the clinically meaningful quantity---remaining warning time---while a companion classifier supplies an alert decision. We report a measured preliminary baseline on SeizeIT2, an open multicenter dataset with more than 11,000 hours of behind-the-ear EEG, ECG, EMG, and movement recordings \cite{bhagubai2025,bhagubai_data}. The methodological emphasis is on coherent alert/countdown heads, onset-aware weighting, and threshold selection without test-label leakage. Weak measurements are reported explicitly; the baseline is not clinically ready.
+We therefore investigate \emph{countdown regression}: for a window ending \(t\) minutes before the next annotated seizure, the target is continuous time-to-onset \(t\in[0,10]\) minutes. We report a measured preliminary baseline on SeizeIT2, an open multicenter dataset with more than 11,000 hours of behind-the-ear EEG, ECG, EMG, and movement recordings \cite{bhagubai2025,bhagubai_data}. The methodological emphasis is on coherent alert/countdown heads, onset-aware weighting, and threshold selection without test-label leakage. Weak measurements are reported explicitly; the baseline is not clinically ready.
 
 \section{Data and Countdown Representation}
 SeizeIT2 is available through OpenNeuro as BIDS dataset ds005873 and contains 883 focal seizures from 125 patients across five European epilepsy monitoring units \cite{bhagubai2025,bhagubai_data}. The evaluated pipeline converts recordings into overlapping 60-second feature windows with a one-second step. The present configuration uses 14 ECG-derived features. A window is positive when it ends within the ten-minute preictal horizon. For a positive window ending \(\Delta\) minutes before onset,
@@ -36,22 +37,31 @@ y_r=\operatorname{clip}(\Delta,0,10),\qquad y_c=1,
 \end{equation}
 where \(y_r\) is the countdown target and \(y_c\) the alert label. Interictal windows receive \(y_c=0\) and a countdown target outside the preictal horizon.
 
-Train, validation, and test partitions use nominal fractions 0.60, 0.15, and 0.25 with recording-level separation rather than random mixing of adjacent overlapping windows. This reduces an important leakage path because windows separated by one second are highly correlated. Severe imbalance nevertheless remains: most windows are interictal, and the short preictal horizon yields few positive examples. Sensitivity and false-positive behavior are therefore more informative than overall accuracy.
+Train, validation, and test partitions use nominal fractions 0.60, 0.15, and 0.25 with recording-level separation rather than random mixing of adjacent overlapping windows. Because windows separated by one second are highly correlated, this reduces leakage. Severe imbalance remains: most windows are interictal, and the short preictal horizon yields few positive examples.
 
 \section{Model and Training Method}
-The model is a one-dimensional TCN \cite{bai2018} with four residual stages of widths 64, 64, 128, and 128, kernel size three, exponentially increasing dilation, dropout 0.3, and global temporal average pooling. The default model has roughly 280k parameters, making it suitable for edge-server or capable-wearable experimentation. A sigmoid head estimates \(P(\mathrm{preictal})\). The regression head receives the pooled representation concatenated with the alert logit, so countdown estimates are conditioned on alert evidence. Its sigmoid output is scaled to the zero-to-ten-minute range.
+The model is a one-dimensional TCN \cite{bai2018} with four residual stages of widths 64, 64, 128, and 128, kernel size three, exponentially increasing dilation, dropout 0.3, and global temporal average pooling. The roughly 280k-parameter model uses a sigmoid alert head for \(P(\mathrm{preictal})\). The regression head receives the pooled representation concatenated with the alert logit, so countdown estimates are conditioned on alert evidence; its sigmoid output is scaled to zero-to-ten minutes.
 
 The multitask loss is
 \begin{equation}
 \mathcal L = 0.3\,\mathcal L_{\mathrm{alert}}+0.7\,\mathcal L_{\mathrm{countdown}},
 \end{equation}
-combining binary cross-entropy with weighted mean-squared regression error. Because positive windows are rare, the alert loss uses a positive-class weight inferred once from the training split. This fixed dataset-level weight avoids inconsistent per-batch rebalancing under distributed data parallel training. Both losses are also multiplied by an onset-proximity factor
+combining binary cross-entropy with weighted mean-squared regression error. Because positive windows are rare, the alert loss uses a positive-class weight inferred once from the training split, avoiding inconsistent per-batch rebalancing under distributed data parallel training. Both losses are multiplied by an onset-proximity factor
 \begin{equation}
 w(y_r)=1+\beta\,\exp(-y_r/\tau),
 \end{equation}
 clipped to a configured maximum, with \(\tau=5\) minutes in the evaluated run. Errors close to onset therefore carry greater weight than errors far from onset.
 
-Training uses Adam, learning rate \(10^{-3}\), weight decay \(10^{-5}\), batch size 16, gradient clipping at unit norm, patient-sequential batching, and six epochs. The implementation supports two-GPU distributed training, but this is a short feasibility run rather than a converged model. Alert probabilities are thresholded after training by sweeping validation predictions under sensitivity/false-positive constraints; the selected threshold is then applied once to held-out test predictions. The pipeline also logs collapse diagnostics such as near-constant input channels and low-variance inference maps, because all-negative or all-positive classifiers can otherwise appear deceptively stable.
+Figure~\ref{fig:reactive-panel} shows the repository visualization format for the countdown-aware monitoring output on a representative wrist-wearable pilot recording. The panel is included to illustrate the reactive output representation; it is distinct from the SeizeIT2 measurements in Table~\ref{tab:results}.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.88\textwidth]{figures/wearable_alarm_countdown_panel.png}
+\caption{Representative reactive alarm/countdown visualization from the wrist-wearable pilot output pipeline. Green vertical references denote ground-truth countdown segments, the magenta dotted trace is the predicted countdown reference, and the orange trace is the smoothed alarm probability. This panel illustrates the output representation; it is not one of the SeizeIT2 measurements reported in Table~\ref{tab:results}.}
+\label{fig:reactive-panel}
+\end{figure*}
+
+Training uses Adam, learning rate \(10^{-3}\), weight decay \(10^{-5}\), batch size 16, gradient clipping, patient-sequential batching, and six epochs. Alert probabilities are thresholded by sweeping validation predictions under sensitivity/false-positive constraints; the selected threshold is applied once to held-out test predictions. Collapse diagnostics flag near-constant inputs and low-variance inference maps.
 
 \section{Preliminary Measured Results}
 An initial strict two-epoch distributed run completed training and validation with validation MAE 4.105 minutes, but exposed an evaluation-output defect before held-out testing. After correcting that defect and several schedule and diagnostic inconsistencies, a matched six-epoch real-data run completed end to end. Table~\ref{tab:results} reports the strongest validation-calibrated operating point measured in these feasibility experiments. All values are measured outputs, not target values.
@@ -75,14 +85,14 @@ Selected alert threshold & 0.33 \\
 \vspace{-2mm}
 \end{table}
 
-The countdown error shows that the regression head can learn a non-trivial temporal ordering under the short schedule. Alert performance, however, is inadequate. Sensitivity below one-half would miss many events; precision below five percent reflects low positive prevalence and many false alerts in absolute terms; and specificity of 0.743 would produce too many nuisance alarms during continuous wear.
+The countdown error shows that the regression head can learn a non-trivial temporal ordering. Alert performance, however, is inadequate: sensitivity below one-half would miss many events, precision below five percent reflects low prevalence and many false alerts, and specificity of 0.743 would produce too many nuisance alarms during continuous wear.
 
 Ablations exposed a countdown--alert tradeoff. Stronger classification loss increased alert variance and sensitivity but degraded countdown quality and specificity. Focal loss collapsed alert probability toward zero, while label smoothing produced a nearly constant mid-probability band. Shortening the preictal horizon to five minutes improved countdown fit but worsened alert separability; extending it to fifteen minutes slightly improved precision/F1 but sharply increased countdown error. Thus the limitation is not repaired by a single loss-weight adjustment.
 
 \section{Limitations and Next Steps}
-These results are retrospective, offline, and based on a six-epoch feasibility slice rather than a full cross-validated study. They do not establish prospective warning time, patient-independent generalization, or clinical utility. The current configuration uses ECG-derived features and does not yet exploit the full multimodal sensor complement. Low positive prevalence makes precision sensitive to a small number of false positives, but that sensitivity is intrinsic to continuous seizure monitoring rather than merely a statistical inconvenience. Nested subject-independent evaluation is required before architecture comparisons or clinical claims.
+These retrospective offline results come from a six-epoch feasibility slice, not a full cross-validated study; they do not establish prospective warning time, patient-independent generalization, or clinical utility. The configuration uses ECG-derived features and does not yet exploit the full multimodal sensor complement. Low prevalence makes precision sensitive to false positives, but that sensitivity is intrinsic to continuous monitoring.
 
-Immediate work is a complete multi-epoch run, leave-one-subject-out evaluation, multimodal feature integration, prevalence-aware calibration, and false-alarms-per-hour reporting in continuous longitudinal inference. The present baseline is best understood as a measurement scaffold: it demonstrates that minutes-to-onset regression can be trained end to end, exposes its tradeoff with alert separability, and supplies a reproducible foundation for the validation study required before clinical claims can be made.
+Immediate work is a complete multi-epoch run, leave-one-subject-out evaluation, multimodal integration, prevalence-aware calibration, and false-alarms-per-hour reporting in longitudinal inference. The baseline demonstrates that minutes-to-onset regression can be trained end to end while exposing the alert-separability problem that must be solved before clinical claims.
 
 \begin{thebibliography}{9}
 \footnotesize
