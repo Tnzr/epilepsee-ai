@@ -11,88 +11,81 @@
 \setlength{\abovecaptionskip}{2pt}
 \setlength{\belowcaptionskip}{0pt}
 
-\title{Countdown Regression with Onset-Aware Temporal Weighting for Wearable Seizure Anticipation: Preliminary Results on SeizeIT2}
+\title{Hierarchical Event-Token Countdown Regression for Edge--Cloud Wearable Seizure Anticipation: Preliminary Results on SeizeIT2}
 \author{}
 
 \begin{document}
 \maketitle
 
 \begin{abstract}
-Seizure anticipation requires estimating how much warning time remains, not merely whether onset has occurred. This extended abstract presents countdown regression for wearable seizure anticipation: each analysis window is labeled by its continuous time to the next annotated seizure. A temporal convolutional network is trained with coherent alert and countdown heads, distributed-safe class balancing, onset-proximity loss weighting, and validation-only threshold calibration. In a retrospective six-epoch SeizeIT2 feasibility run, testing gave sensitivity 0.444, specificity 0.743, precision 0.046, F1 0.084, and countdown mean absolute error 2.641 minutes. These measured results demonstrate end-to-end feasibility while showing that alert separability remains far below clinical utility.
+Wearable seizure anticipation requires memory of what happened seconds, minutes, hours, and days earlier under smartwatch bandwidth and compute constraints. This extended abstract introduces a hierarchical event-token architecture for edge--cloud seizure anticipation. A compact on-device encoder summarizes local physiology into tokens; a cloud layer aggregates them across temporal scales and combines neural countdown regression with statistical transition memory. In a measured SeizeIT2 baseline, a causal temporal convolutional network attained test countdown MAE 3.129 minutes. Although the raw alert head was overly conservative, online token-count and transition memory raised AUROC from 0.640 to 0.730. These results do not establish clinical utility, but they support the central hypothesis: longitudinal token memory carries information that isolated-window inference misses.
 \end{abstract}
 
 \begin{IEEEkeywords}
-epilepsy, seizure prediction, wearable physiological sensing, temporal convolutional networks, regression, imbalanced learning
+epilepsy, seizure prediction, wearable sensing, edge--cloud intelligence, event tokens, longitudinal memory, countdown regression
 \end{IEEEkeywords}
 
 \section{Introduction}
-Unpredictable seizures contribute to injury risk, anxiety, and loss of independence. Preictal physiological changes have been studied for decades, but clinically useful prediction remains difficult because events are rare, patient-specific, and embedded in long periods of normal activity \cite{mormann2007,kuhlmann2018}. Most machine-learning systems use binary preictal/interictal classification or detect seizures after onset, but a binary alert does not state whether the warning horizon is eight minutes or thirty seconds.
+Unpredictable seizures contribute to injury risk, anxiety, and loss of independence. Preictal physiological changes have been studied for decades, but useful prediction remains difficult because events are rare, patient-specific, and embedded in long periods of normal activity \cite{mormann2007,kuhlmann2018}. Most systems classify fixed preictal/interictal windows independently or detect seizures after onset, discarding both remaining warning time and longitudinal context.
 
-We therefore investigate \emph{countdown regression}: for a window ending \(t\) minutes before the next annotated seizure, the target is continuous time-to-onset \(t\in[0,10]\) minutes. We report a measured preliminary baseline on SeizeIT2, an open multicenter dataset with more than 11,000 hours of behind-the-ear EEG, ECG, EMG, and movement recordings \cite{bhagubai2025,bhagubai_data}. The methodological emphasis is on coherent alert/countdown heads, onset-aware weighting, and threshold selection without test-label leakage. Weak measurements are reported explicitly; the baseline is not clinically ready.
+We investigate \emph{countdown regression}: a window ending \(t\) minutes before the next annotated seizure receives target \(t\in[0,10]\) minutes. Countdown preserves warning time, but isolated windows cannot represent recurrence, seasonality, or recent seizure burden. A person whose seizures cluster after work, or who has already experienced several events in the past hours, requires memory beyond the current minute.
 
-\section{Data and Countdown Representation}
-SeizeIT2 is available through OpenNeuro as BIDS dataset ds005873 and contains 883 focal seizures from 125 patients across five European epilepsy monitoring units \cite{bhagubai2025,bhagubai_data}. The evaluated pipeline converts recordings into overlapping 60-second feature windows with a one-second step. The present configuration uses 14 ECG-derived features. A window is positive when it ends within the ten-minute preictal horizon. For a positive window ending \(\Delta\) minutes before onset,
-\begin{equation}
-y_r=\operatorname{clip}(\Delta,0,10),\qquad y_c=1,
-\end{equation}
-where \(y_r\) is the countdown target and \(y_c\) the alert label. Interictal windows receive \(y_c=0\) and a countdown target outside the preictal horizon.
+We therefore reframe seizure anticipation as hierarchical event-token reasoning: local physiology is compressed into tokens on the wearable and aggregated at minute, hour, and day scales in the cloud (Fig.~\ref{fig:architecture}). The experiments here are not a complete validation of that architecture. They evaluate the current countdown baseline and a first statistical-memory prototype as evidence motivating it.
 
-Train, validation, and test partitions use nominal fractions 0.60, 0.15, and 0.25 with recording-level separation rather than random mixing of adjacent overlapping windows. Because windows separated by one second are highly correlated, this reduces leakage. Severe imbalance remains: most windows are interictal, and the short preictal horizon yields few positive examples.
-
-\section{Model and Training Method}
-The model is a one-dimensional TCN \cite{bai2018} with four residual stages of widths 64, 64, 128, and 128, kernel size three, exponentially increasing dilation, dropout 0.3, and global temporal average pooling. The roughly 280k-parameter model uses a sigmoid alert head for \(P(\mathrm{preictal})\). The regression head receives the pooled representation concatenated with the alert logit, so countdown estimates are conditioned on alert evidence; its sigmoid output is scaled to zero-to-ten minutes.
-
-The multitask loss is
-\begin{equation}
-\mathcal L = 0.3\,\mathcal L_{\mathrm{alert}}+0.7\,\mathcal L_{\mathrm{countdown}},
-\end{equation}
-combining binary cross-entropy with weighted mean-squared regression error. Because positive windows are rare, the alert loss uses a positive-class weight inferred once from the training split, avoiding inconsistent per-batch rebalancing under distributed data parallel training. Both losses are multiplied by an onset-proximity factor
-\begin{equation}
-w(y_r)=1+\beta\,\exp(-y_r/\tau),
-\end{equation}
-clipped to a configured maximum, with \(\tau=5\) minutes in the evaluated run. Errors close to onset therefore carry greater weight than errors far from onset.
-
-Figure~\ref{fig:reactive-panel} shows the repository visualization format for the countdown-aware monitoring output on a representative wrist-wearable pilot recording. The panel is included to illustrate the reactive output representation; it is distinct from the SeizeIT2 measurements in Table~\ref{tab:results}.
+\section{Edge--Cloud Event-Token Architecture}
+Fig.~\ref{fig:architecture} shows the target deployment split. The wearable observes PPG or an ECG proxy, EDA, motion, and signal-quality channels in causal windows. A small encoder---for example, a 60k-parameter MobileNet-style smartwatch network or a 280k-parameter TCN edge model---computes a local physiological embedding.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.88\textwidth]{figures/wearable_alarm_countdown_panel.png}
-\caption{Representative reactive alarm/countdown visualization from the wrist-wearable pilot output pipeline. Green vertical references denote ground-truth countdown segments, the magenta dotted trace is the predicted countdown reference, and the orange trace is the smoothed alarm probability. This panel illustrates the output representation; it is not one of the SeizeIT2 measurements reported in Table~\ref{tab:results}.}
-\label{fig:reactive-panel}
+\includegraphics[width=0.98\textwidth]{figures/edge_cloud_event_token_architecture.png}
+\caption{Proposed edge--cloud event-token architecture. Compact tokens, rather than raw physiology, carry local wearable state upward; cloud memory aggregates minute/hour/day context for hybrid neural-statistical anticipation.}
+\label{fig:architecture}
 \end{figure*}
 
-Training uses Adam, learning rate \(10^{-3}\), weight decay \(10^{-5}\), batch size 16, gradient clipping, patient-sequential batching, and six epochs. Alert probabilities are thresholded by sweeping validation predictions under sensitivity/false-positive constraints; the selected threshold is applied once to held-out test predictions. Collapse diagnostics flag near-constant inputs and low-variance inference maps.
+The key abstraction is the event token. In the full design, short physiological episodes are mapped to continuous embeddings and optionally quantized into discrete states. Higher layers summarize tokens over seconds and minutes for immediate autonomic changes, hours for recurrence and recent burden, and days or weeks for patient-specific seasonality. Raw physiological streams are expensive to transmit and privacy-sensitive; compact tokens carry longitudinal state upward with much lower bandwidth.
+
+The cloud layer is hybrid. Neural states capture complex temporal patterns, while token histograms and transition counts provide inspectable statistical memory. Bayesian-style updates estimate how unusual the current token is, which transitions are becoming likely, and how uncertain the estimate remains. In principle, this memory can learn seizure clustering, time-of-day effects, and the aftermath of recent events without storing the complete raw history.
+
+\section{Current Baseline and Streaming Prototype}
+The baseline uses SeizeIT2, an OpenNeuro BIDS dataset containing 883 focal seizures from 125 patients across five European epilepsy monitoring units \cite{bhagubai2025,bhagubai_data}. The long-sweep experiment represented 120 recordings with 8640 training, 2160 validation, and 3600 test windows. Class imbalance was severe: only 288 training windows were preictal versus 8352 interictal.
+
+Recordings become overlapping 60-second feature windows. Fourteen ECG-derived features feed a one-dimensional TCN \cite{bai2018}. A sigmoid head estimates \(P(\mathrm{preictal})\), while a regression head predicts minutes to onset. The regression input includes the alert logit, making the heads coherent. The multitask loss weights alert and countdown terms by 0.3 and 0.7. Positive-class pressure is fixed at the dataset level for distributed-training stability, and samples near onset receive larger temporal weights.
+
+Two mechanisms connect this baseline to the larger architecture. Timeline-preserving long-sweep evaluation avoids treating windows as independent shuffled examples. The Bayesian memory prototype then discretizes each prediction into one of 36 tokens: eight countdown bins plus an interictal bin, crossed with four alert-probability bins. It maintains decayed token counts and a transition matrix per recording, fuses memory risk with the raw alert probability, and causally smooths the result. This is not yet the learned multiscale tokenizer in Fig.~\ref{fig:architecture}; it is a minimal statistical version of the same principle.
 
 \section{Preliminary Measured Results}
-An initial strict two-epoch distributed run completed training and validation with validation MAE 4.105 minutes, but exposed an evaluation-output defect before held-out testing. After correcting that defect and several schedule and diagnostic inconsistencies, a matched six-epoch real-data run completed end to end. Table~\ref{tab:results} reports the strongest validation-calibrated operating point measured in these feasibility experiments. All values are measured outputs, not target values.
+A strict 12-epoch long-sweep SeizeIT2 run completed end to end. The countdown regressor attained test MAE 3.129 minutes overall and 1.180 minutes in the two-to-five-minute bucket, suggesting meaningful local timing behavior close to onset; error increased in the five-to-ten-minute bucket (Table~\ref{tab:results}).
 
 \begin{table}[!t]
 \centering
-\caption{Held-out test measurements after validation-only threshold calibration.}
+\caption{Measured 12-epoch SeizeIT2 long-sweep results.}
 \label{tab:results}
 \begin{tabular}{@{}lc@{}}
 \toprule
 Metric & Measured value \\
 \midrule
-Countdown MAE & 2.641 min \\
-Alert sensitivity & 0.444 \\
-Alert specificity & 0.743 \\
-Alert precision & 0.046 \\
-Alert F1 & 0.084 \\
-Selected alert threshold & 0.33 \\
+Test countdown MAE & 3.129 min \\
+2--5 min bucket MAE & 1.180 min \\
+Sensitivity at 3 min lead & 0.379 \\
+Raw alert AUROC & 0.640 \\
+Token-memory AUROC & 0.730 \\
+Token-memory calibration error & 0.158 \\
 \bottomrule
 \end{tabular}
 \vspace{-2mm}
 \end{table}
 
-The countdown error shows that the regression head can learn a non-trivial temporal ordering. Alert performance, however, is inadequate: sensitivity below one-half would miss many events, precision below five percent reflects low prevalence and many false alerts, and specificity of 0.743 would produce too many nuisance alarms during continuous wear.
+The alert head was overly conservative at its default threshold: accuracy was high because interictal windows dominate, but raw sensitivity was zero. The important observation is comparative: adding online token-count and transition memory increased AUROC from 0.640 to 0.730. This does not make the system clinically ready, but it supports the hypothesis that longitudinal state contains information missing from isolated-window inference.
 
-Ablations exposed a countdown--alert tradeoff. Stronger classification loss increased alert variance and sensitivity but degraded countdown quality and specificity. Focal loss collapsed alert probability toward zero, while label smoothing produced a nearly constant mid-probability band. Shortening the preictal horizon to five minutes improved countdown fit but worsened alert separability; extending it to fifteen minutes slightly improved precision/F1 but sharply increased countdown error. Thus the limitation is not repaired by a single loss-weight adjustment.
+A separate six-epoch experiment showed that operating-point selection also matters. Validation-only thresholding produced sensitivity 0.444 and specificity 0.743, but precision remained 0.046 because positives are rare. Token memory and threshold calibration therefore address different parts of the problem; neither is sufficient alone.
 
 \section{Limitations and Next Steps}
-These retrospective offline results come from a six-epoch feasibility slice, not a full cross-validated study; they do not establish prospective warning time, patient-independent generalization, or clinical utility. The configuration uses ECG-derived features and does not yet exploit the full multimodal sensor complement. Low prevalence makes precision sensitive to false positives, but that sensitivity is intrinsic to continuous monitoring.
+These retrospective offline results do not establish prospective warning time, patient-independent generalization, or clinical utility. The learned multiscale tokenizer, encoder/cloud split, and day-scale recurrence model remain architectural directions. The present memory uses tokens derived from countdown and alert-output bins, not learned physiological embeddings. Low prevalence also makes precision sensitive to false alarms, an intrinsic constraint of continuous monitoring.
 
-Immediate work is a complete multi-epoch run, leave-one-subject-out evaluation, multimodal integration, prevalence-aware calibration, and false-alarms-per-hour reporting in longitudinal inference. The baseline demonstrates that minutes-to-onset regression can be trained end to end while exposing the alert-separability problem that must be solved before clinical claims.
+The next experiment is to train the local encoder with self-supervised and multitask objectives, quantize its embeddings into event tokens, compare them with output-bin tokens, and evaluate leave-one-subject-out longitudinal performance using false alarms per hour. The deployment question is equally important: how much context can be transmitted per day when only tokens leave the wearable?
+
+\section{Conclusion}
+Countdown regression predicts time remaining before a possible seizure, but isolated windows cannot capture recurrence, seasonality, or recent burden. Hierarchical event tokens offer a practical edge--cloud formulation: compact local encoding, longitudinal cloud memory, and hybrid neural-statistical reasoning. The measured SeizeIT2 baseline shows imperfect but meaningful countdown behavior and a substantial AUROC improvement from online token memory---not clinical readiness, but evidence that longitudinal tokenization is a promising direction for deployable seizure anticipation.
 
 \begin{thebibliography}{9}
 \footnotesize
